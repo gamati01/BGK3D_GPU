@@ -6,9 +6,10 @@
 //  the shared header col_MC_gpu.hpp (identical to the HIP back-end).
 //
 //  The Fortran caller (col_MC.F90, GPU_NATIVE path) passes DEVICE
-//  pointers obtained inside an OpenACC `host_data use_device` region
-//  (residency handled by OpenACC managed memory on NVIDIA), plus the
-//  scalar parameters by value.
+//  pointers plus the scalar parameters by value.  With the `cuda` make
+//  target the pointers come from omp_get_mapped_ptr (OpenMP offload keeps
+//  the arrays resident, exactly as in the HIP build); with `cuda_acc`
+//  they come from an OpenACC `host_data use_device` region.
 // ====================================================================
 #define USE_CUDA
 #include "col_MC_gpu.hpp"

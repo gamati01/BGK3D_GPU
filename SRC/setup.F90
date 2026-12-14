@@ -106,10 +106,25 @@
          write(6,*) " CPU Parallelization: multicore"
 #elif OFFLOAD
          write(6,*) " GPU Parallelization: OpenMP offload"
-#elif OPENACC 
+#elif OPENACC
          write(6,*) " GPU Parallelization: OpenACC"
-#else  
+#else
          write(6,*) " Serial"
+#endif
+! native kernel back end (GPU_NATIVE builds: hip / cuda / cuda_acc)
+#ifdef CUDA
+         write(6,*) " Native kernels: CUDA (fused collision + boundaries)"
+#elif HIP
+         write(6,*) " Native kernels: HIP  (fused collision + boundaries)"
+#elif CUF
+         write(6,*) " Native kernels: CUDA Fortran (device mirrors + global kernels)"
+#endif
+#if defined(GPU_EXPLICIT)
+         write(6,*) " Device memory:  explicit (hipMalloc/cudaMalloc + memcpy)"
+#elif defined(GPU_NATIVE) && defined(OFFLOAD)
+         write(6,*) " Device memory:  OpenMP target data (hybrid)"
+#elif defined(GPU_NATIVE) && defined(OPENACC)
+         write(6,*) " Device memory:  OpenACC data"
 #endif
 ! 
 ! test case

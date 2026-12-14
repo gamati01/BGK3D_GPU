@@ -7,9 +7,10 @@
 //  (identical to the HIP back-end).
 //
 //  The Fortran caller (bcond.*.F90, GPU_NATIVE path) passes the host
-//  array pa(1:19) of DEVICE pointers (obtained via c_loc inside an
-//  OpenACC `host_data use_device` region, or directly under managed
-//  memory), plus the scalar parameters by value.
+//  array pa(1:19) of DEVICE pointers plus the scalar parameters by value.
+//  With the `cuda` make target the pointers come from omp_get_mapped_ptr
+//  (OpenMP offload residency, as in the HIP build); with `cuda_acc` from
+//  an OpenACC `host_data use_device` region or managed memory.
 // ====================================================================
 #define USE_CUDA
 #include "bcond_gpu.hpp"

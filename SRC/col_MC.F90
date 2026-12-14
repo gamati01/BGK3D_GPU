@@ -35,11 +35,17 @@
         subroutine col_MC(itime)
 !
         use storage
+#ifdef GPU_EXPLICIT
+        use gpu_mem_mod
+#endif
+#ifdef CUF
+        use cuf_mod
+#endif
         use real_kinds
         use timing
 #ifdef GPU_NATIVE
         use iso_c_binding
-#if !defined(OPENACC)
+#if !defined(OPENACC) && !defined(GPU_EXPLICIT)
         use omp_lib
 #endif
 #elif defined(OFFLOAD_KERNEL_SYNTAX)
@@ -148,7 +154,11 @@
         forcey = zero
         forcez = zero
 !
-#ifdef GPU_NATIVE
+#if defined(CUF)
+! ---- CUDA Fortran collision: attributes(global) kernel on the device
+!      mirrors (cuf_mod); forcing is uniform, as in the HIP/CUDA kernel.
+        call cuf_col_mc(omega,cte0,cte1,forcex,forcey,forcez)
+#elif defined(GPU_NATIVE)
 ! ---- native GPU (HIP/CUDA) collision -------------------------------
 ! Resolve the DEVICE base address of every storage array from its
 ! CURRENT host pointer and hand those device pointers to the HIP/CUDA
@@ -178,11 +188,13 @@
         pb(16)=c_loc(b16); pb(17)=c_loc(b17); pb(18)=c_loc(b18)
 !
 ! translate host -> device addresses according to the residency model:
-!   * CUDA / NVIDIA managed : host address IS the device address.
-!   * CUDA / NVIDIA NOMANAGED: explicit `!$acc data` region -> device
-!                             address via `host_data use_device` + c_loc.
-!   * HIP  / AMD  (OpenMP)  : OpenMP target data -> omp_get_mapped_ptr,
+!   * cuda_acc (NVIDIA, OPENACC managed) : host address IS the device address.
+!   * cuda_acc (NVIDIA, OPENACC NOMANAGED): explicit `!$acc data` region ->
+!                             device address via `host_data use_device` + c_loc.
+!   * hip / cuda  (OpenMP)  : OpenMP target data -> omp_get_mapped_ptr,
 !                             keyed by the CURRENT host address (swap-safe).
+!                             Same code for HIP and CUDA; only the kernel
+!                             back end (col_MC_hip.cpp / col_MC_cuda.cu) differs.
 #ifdef OPENACC
 #ifdef NOMANAGED
 !$acc host_data use_device(                                             &
@@ -205,6 +217,10 @@
         pb(16)=c_loc(b16); pb(17)=c_loc(b17); pb(18)=c_loc(b18)
 !$acc end host_data
 #endif
+#elif defined(GPU_EXPLICIT)
+! explicit device buffers: gpu_mem_mod tracks the a<->b swap (gpu_swap_ab)
+        pa = da
+        pb = db(1:18)
 #else
         idev = omp_get_default_device()
         do ii=1,19
@@ -594,6 +610,13 @@
         b16 => c16
         b17 => c17
         b18 => c18
+#ifdef CUF
+! keep the device mirrors in step with the host pointer swap
+        call cuf_swap_ab()
+#endif
+#ifdef GPU_EXPLICIT
+        call gpu_swap_ab()
+#endif
 !
 #ifdef DEBUG_3
 !

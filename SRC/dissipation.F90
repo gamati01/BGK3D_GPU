@@ -25,6 +25,12 @@
         subroutine dissipation(itime)
 !
         use storage
+#ifdef GPU_EXPLICIT
+        use gpu_mem_mod
+#endif
+#ifdef CUF
+        use cuf_mod
+#endif
         use real_kinds
         use timing
 #ifdef GPU_NATIVE
@@ -93,6 +99,13 @@
 ! flush the default-stream native kernels before the on-device reduction
 ! reads the storage arrays on the OpenACC/OpenMP queue.
         call gpu_device_sync()
+#endif
+#ifdef CUF
+        call cuf_sync()
+        call cuf_d2h_a()      ! the reduction below runs on the host under CUF
+#endif
+#ifdef GPU_EXPLICIT
+        call gpu_d2h_a()
 #endif
 #ifdef OFFLOAD_KERNEL_SYNTAX
 #  ifdef KS_BLOCK_3D

@@ -28,6 +28,12 @@
        subroutine diagno(itime)
 !
        use storage
+#ifdef GPU_EXPLICIT
+       use gpu_mem_mod
+#endif
+#ifdef CUF
+       use cuf_mod
+#endif
 #ifdef GPU_NATIVE
        use bcond_gpu_mod, only : gpu_device_sync
 #endif
@@ -74,6 +80,9 @@
 ! device->host transfer of the storage arrays.
        call gpu_device_sync()
 #endif
+#ifdef CUF
+       call cuf_sync()
+#endif
 #if defined(NOMANAGED) || (defined(OPENACC) && defined(GPU_NATIVE))
 !$acc update self(a01,a02,a03,a04,a05,a06,a07,a08,a09,a10, &
 !$acc&            a11,a12,a13,a14,a15,a16,a17,a18,a19)
@@ -82,6 +91,12 @@
 #ifdef OFFLOAD
 !$omp target update from(a01,a02,a03,a04,a05,a06,a07,a08,a09,a10, &
 !$omp&                   a11,a12,a13,a14,a15,a16,a17,a18,a19)
+#endif
+#ifdef CUF
+       call cuf_d2h_a()
+#endif
+#ifdef GPU_EXPLICIT
+       call gpu_d2h_a()
 #endif
 !       
 !$acc parallel reduction(+:rtot,xtot,ytot,ztot,stot)

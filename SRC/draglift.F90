@@ -23,6 +23,12 @@
         subroutine draglift(itime)
 !
         use storage
+#ifdef GPU_EXPLICIT
+        use gpu_mem_mod
+#endif
+#ifdef CUF
+        use cuf_mod
+#endif
         use timing
 #ifdef GPU_NATIVE
         use bcond_gpu_mod, only : gpu_device_sync
@@ -67,8 +73,17 @@
 #ifdef GPU_NATIVE
         call gpu_device_sync()
 #endif
+#ifdef CUF
+        call cuf_sync()
+#endif
 #ifdef OFFLOAD
 !$omp target update from(a01,a03,a05,a08,a10,a12,a14,a17,a19)
+#endif
+#ifdef CUF
+       call cuf_d2h_a()
+#endif
+#ifdef GPU_EXPLICIT
+       call gpu_d2h_a()
 #endif
 #if defined(OPENACC) && defined(GPU_NATIVE)
 !$acc update self(a01,a03,a05,a08,a10,a12,a14,a17,a19)

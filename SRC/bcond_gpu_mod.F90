@@ -15,7 +15,10 @@
 #ifdef GPU_NATIVE
         use iso_c_binding
         use storage
-#if !defined(OPENACC)
+#ifdef GPU_EXPLICIT
+        use gpu_mem_mod
+#endif
+#if !defined(OPENACC) && !defined(GPU_EXPLICIT)
         use omp_lib
 #endif
         implicit none
@@ -83,7 +86,7 @@
 ! like the col_MC.F90 GPU_NATIVE path so the a<->b swap is tracked.
         subroutine resolve_a_devptrs(pa)
           type(c_ptr), intent(out) :: pa(19)
-#if !defined(OPENACC)
+#if !defined(OPENACC) && !defined(GPU_EXPLICIT)
           integer :: idev, ii
 #endif
           pa( 1)=c_loc(a01); pa( 2)=c_loc(a02); pa( 3)=c_loc(a03)
@@ -108,6 +111,8 @@
 !$acc end host_data
 #endif
           ! managed memory: host address IS the device address (no-op)
+#elif defined(GPU_EXPLICIT)
+          pa = da
 #else
           idev = omp_get_default_device()
           do ii=1,19
@@ -120,7 +125,7 @@
 ! Resolve the device base address of the obstacle mask.
         subroutine resolve_obs_devptr(pobs)
           type(c_ptr), intent(out) :: pobs
-#if !defined(OPENACC)
+#if !defined(OPENACC) && !defined(GPU_EXPLICIT)
           integer :: idev
 #endif
           pobs = c_loc(obs)
@@ -130,6 +135,8 @@
           pobs = c_loc(obs)
 !$acc end host_data
 #endif
+#elif defined(GPU_EXPLICIT)
+          pobs = dobs
 #else
           idev = omp_get_default_device()
           pobs = omp_get_mapped_ptr(pobs, idev)

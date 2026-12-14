@@ -123,6 +123,24 @@
        write(16,*) "INFO: do concurrent version (GPU)"
 #endif
 !
+#ifdef CUDA
+       write(6,*)  "INFO: native CUDA kernels (collision + boundaries)"
+       write(16,*) "INFO: native CUDA kernels (collision + boundaries)"
+#elif HIP
+       write(6,*)  "INFO: native HIP kernels (collision + boundaries)"
+       write(16,*) "INFO: native HIP kernels (collision + boundaries)"
+#elif CUF
+       write(6,*)  "INFO: CUDA Fortran kernels (collision + boundaries)"
+       write(16,*) "INFO: CUDA Fortran kernels (collision + boundaries)"
+#endif
+#if defined(GPU_EXPLICIT)
+       write(6,*)  "INFO: explicit device memory (hipMalloc/cudaMalloc)"
+       write(16,*) "INFO: explicit device memory (hipMalloc/cudaMalloc)"
+#elif defined(GPU_NATIVE) && defined(OFFLOAD)
+       write(6,*)  "INFO: device memory via OpenMP target data (hybrid)"
+       write(16,*) "INFO: device memory via OpenMP target data (hybrid)"
+#endif
+!
 #ifdef ENERGY
        write(6,*) "INFO: measuring GPU energy"
        write(16,*) "INFO: measuring GPU energy"

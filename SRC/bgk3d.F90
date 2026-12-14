@@ -53,6 +53,12 @@
       program bgk2d
 !
       use storage
+#ifdef GPU_EXPLICIT
+      use gpu_mem_mod
+#endif
+#ifdef CUF
+      use cuf_mod
+#endif
       use timing
       use real_kinds
       use unix_time_mod
@@ -145,6 +151,9 @@
 ! flush any pending async native kernels so the timer starts from a clean state
       call gpu_device_sync()
 #endif
+#ifdef CUF
+      call cuf_sync()
+#endif
       call SYSTEM_CLOCK(countE0, count_rate, count_max)
       call time(tcountE0)
 !
@@ -164,6 +173,16 @@
 !$OMP&                       a11,a12,a13,a14,a15,a16,a17,a18,a19,     &
 !$OMP&                       b01,b02,b03,b04,b05,b06,b07,b08,b09,b10, &
 !$OMP&                       b11,b12,b13,b14,b15,b16,b17,b18,b19,obs)
+#endif
+#ifdef CUF
+! CUDA Fortran: device mirrors of the populations for the whole time loop
+      call cuf_alloc()
+      call cuf_h2d_all()
+#endif
+#ifdef GPU_EXPLICIT
+! HIP/CUDA: explicit device buffers for the whole time loop
+      call gpu_alloc_all()
+      call gpu_h2d_all()
 #endif
 !
       do itime=itstart+1,itfin
@@ -206,6 +225,9 @@
 ! of enqueuing kernel launches, making Mlups roughly constant vs. grid size)
       call gpu_device_sync()
 #endif
+#ifdef CUF
+      call cuf_sync()
+#endif
       call SYSTEM_CLOCK(countE1, count_rate, count_max)
       call time(tcountE1)
       time_loop = real(countE1-countE0)/(count_rate)
@@ -237,6 +259,12 @@
 !
 #ifdef OFFLOAD
 !$omp end target data
+#endif
+#ifdef CUF
+      call cuf_free()
+#endif
+#ifdef GPU_EXPLICIT
+      call gpu_free_all()
 #endif
 !
 #if defined(NOMANAGED) || (defined(OPENACC) && defined(GPU_NATIVE))

@@ -56,12 +56,33 @@
 #      make offload NVIDIA=1 LDC=1 KSYNTAX=1
 #      make offload NVIDIA=1 LDC=1 KSYNTAX=1 KS3D=1
 #
-# 2) NATIVE  (CUDA on NVIDIA, HIP on AMD; needs FUSED=1)
-#    NVIDIA (cuda):
-#      make cuda NVIDIA=1 FUSED=1 LDC=1 NV_ARCH=sm_80
-#      make cuda NVIDIA=1 FUSED=1 LDC=1 NV_ARCH=sm_80 ENERGY=1
-#      make cuda NVIDIA=1 FUSED=1 LDC=1 NV_ARCH=sm_80 PROFILING=1
-#      make cuda NVIDIA=1 FUSED=1 LDC=1 NV_ARCH=sm_80 ENERGY=1 PROFILING=1
+# 2) NATIVE  (HIP on AMD, CUDA on NVIDIA; needs FUSED=1)
+#    Fused collision and boundary conditions are native kernels shared
+#    between the two back ends (col_MC_gpu.hpp / bcond_gpu.hpp).  Device
+#    memory is explicit: hipMalloc/cudaMalloc + memcpy through the bind(C)
+#    wrapper gpu_mem.hpp / gpu_mem_mod.F90 (-DGPU_EXPLICIT).  No OpenMP or
+#    OpenACC runtime is linked; any Fortran compiler works.
+#    AMD (hip):
+#      make hip AMD=1 FUSED=1 LDC=1 GFX_ARCH=gfx950 [ENERGY=1] [PROFILING=1]
+#    NVIDIA (cuda; nvcc kernels, same Fortran):
+#      make cuda NVIDIA=1 FUSED=1 LDC=1 NV_ARCH=sm_90 [ENERGY=1] [PROFILING=1]
+#
+# 2a) NATIVE HYBRIDS (earlier flavours, kept for reference)
+#    hip_omp / cuda_omp: same native kernels, but the arrays are kept on
+#    the device by an OpenMP `target data` region and addressed through
+#    omp_get_mapped_ptr (needs a Fortran compiler with OpenMP offload for
+#    the GPU).  cuda_acc: residency through OpenACC managed memory and
+#    `host_data use_device` (nvfortran only).
+#      make hip_omp  AMD=1    FUSED=1 LDC=1 GFX_ARCH=gfx950 [ENERGY=1]
+#      make cuda_omp NVIDIA=1 FUSED=1 LDC=1 NV_ARCH=sm_90   [ENERGY=1]
+#      make cuda_acc NVIDIA=1 FUSED=1 LDC=1 NV_ARCH=sm_80   [ENERGY=1]
+#
+# 2b) CUDA FORTRAN  (nvfortran -cuda; needs FUSED=1)
+#    attributes(device) mirrors of the populations + attributes(global)
+#    kernels (SRC/cuf_mod.F90), same structure as the hip/cuda targets.
+#    The GPU is selected with NV_ARCH (sm_80 -> -gpu=cc80).
+#      make cuf NVIDIA=1 FUSED=1 LDC=1 NV_ARCH=sm_80
+#      make cuf NVIDIA=1 FUSED=1 LDC=1 NV_ARCH=sm_90 ENERGY=1
 #    AMD (hip):
 #      make hip AMD=1 FUSED=1 LDC=1 GFX_ARCH=gfx942
 #      make hip AMD=1 FUSED=1 LDC=1 GFX_ARCH=gfx942 ENERGY=1
@@ -369,7 +390,9 @@ MOD0 = get_mem_mod.o \
 MOD1 = precision.o \
        $(GPU_IFACE_MOD) \
        storage.o \
+       gpu_mem_mod.o \
        bcond_gpu_mod.o \
+       cuf_mod.o \
        mod_tools.o \
        unixtime_module.o \
 
@@ -496,13 +519,32 @@ offload:$(MOD0) $(MOD1) $(OBJ) $(OBJ4)
 # ENERGY=1 exactly as for the offload/openacc targets, e.g.
 #   make hip AMD=1 FUSED=1 LDC=1 ENERGY=1 GFX_ARCH=gfx942
 # Results (energy in J, mean power in W) are written to RUN/bgk.perf.
-hip: FOPT += $(OFFLOAD) -DGPU_NATIVE
-hip: OPT  += $(OFFLOAD) -DGPU_NATIVE
+# `hip`: explicit device memory (hipMalloc/hipMemcpy via gpu_mem_hip.cpp),
+# native HIP kernels, no OpenMP offload anywhere.
+hip: FOPT += -DGPU_NATIVE -DHIP -DGPU_EXPLICIT
+hip: OPT  += -DGPU_NATIVE -DHIP -DGPU_EXPLICIT
 hip: VER := hip
 hip: FC := $(SFC)
 hip: CC := $(SCC)
-hip: $(MOD0) $(MOD1) $(OBJ) $(OBJ4) col_MC_hip.o bcond_hip.o
-	$(FC) $(OPT) $(MOD1) $(OBJ) $(OBJ4) col_MC_hip.o bcond_hip.o $(IMPL) $(FIX) $(LIB) -L$(LIB1) -L$(ROCM_PATH)/lib -lamdhip64 -lstdc++ -o ../RUN/bgk3d.$(VER).x
+hip: $(MOD0) $(MOD1) $(OBJ) $(OBJ4) col_MC_hip.o bcond_hip.o gpu_mem_hip.o
+	$(FC) $(OPT) $(MOD1) $(OBJ) $(OBJ4) col_MC_hip.o bcond_hip.o gpu_mem_hip.o $(IMPL) $(FIX) $(LIB) $(if $(LIB1),-L$(LIB1)) -L$(ROCM_PATH)/lib -lamdhip64 -lstdc++ -o ../RUN/bgk3d.$(VER).x
+	@echo "-------------------------------------------------"
+	@echo "options: "$(CHECK1) $(CHECK2) $(CHECK3) $(CHECK4)" HIP/"$(GFX_ARCH)" explicit device memory"
+	@echo "further option: "$(FIX)
+	@echo $(FINE)
+	@echo "-------------------------------------------------"
+	rm make_info.F90
+	rm git_info.F90
+#
+# `hip_omp`: the earlier hybrid - OpenMP `target data` keeps the arrays on
+# the device, omp_get_mapped_ptr hands their addresses to the HIP kernels.
+hip_omp: FOPT += $(OFFLOAD) -DGPU_NATIVE -DHIP
+hip_omp: OPT  += $(OFFLOAD) -DGPU_NATIVE -DHIP
+hip_omp: VER := hip_omp
+hip_omp: FC := $(SFC)
+hip_omp: CC := $(SCC)
+hip_omp: $(MOD0) $(MOD1) $(OBJ) $(OBJ4) col_MC_hip.o bcond_hip.o
+	$(FC) $(OPT) $(MOD1) $(OBJ) $(OBJ4) col_MC_hip.o bcond_hip.o $(IMPL) $(FIX) $(LIB) $(if $(LIB1),-L$(LIB1)) -L$(ROCM_PATH)/lib -lamdhip64 -lstdc++ -o ../RUN/bgk3d.$(VER).x
 	@echo "-------------------------------------------------"
 	@echo "options: "$(CHECK1) $(CHECK2) $(CHECK3) $(CHECK4)" HIP/"$(GFX_ARCH)
 	@echo "further option: "$(FIX)
@@ -512,25 +554,96 @@ hip: $(MOD0) $(MOD1) $(OBJ) $(OBJ4) col_MC_hip.o bcond_hip.o
 	rm git_info.F90
 #
 #----------------------------------------------
-# Native GPU collision via CUDA (NVIDIA). Mirror of the HIP target.
-# On NVIDIA, data residency + boundary kernels are handled by OpenACC
-# (managed memory, like the `openacc` target); only the fused collision
-# (col_MC) is replaced by a native CUDA kernel.  Device pointers are
-# handed to the CUDA launcher via `!$acc host_data use_device` (see
-# col_MC.F90), so OpenMP offload is NOT used on the NVIDIA path.
+# Native GPU collision + boundary kernels via CUDA (NVIDIA): the exact
+# mirror of the `hip` target.  Data residency is handled by OpenMP offload
+# (`!$omp target data` in bgk3d.F90; the Fortran side resolves the device
+# address of every array with omp_get_mapped_ptr, which follows the a<->b
+# pointer swap), while the fused collision (col_MC_cuda.cu) and the
+# boundary conditions (bcond_cuda.cu) run as native CUDA kernels.  The
+# kernels are shared with the HIP build (col_MC_gpu.hpp / bcond_gpu.hpp)
+# and only the back-end translation unit differs.
+# Needs a Fortran compiler with OpenMP offload to NVIDIA GPUs:
+#   nvfortran (-mp=gpu, the NVIDIA vendor block), LLVM flang
+#   (-fopenmp --offload-arch=sm_XX) or gfortran (-foffload=nvptx-none).
 # Typical use (NVIDIA):
-#   make cuda NVIDIA=1 FUSED=1 LDC=1 NV_ARCH=sm_80
+#   make cuda NVIDIA=1 FUSED=1 LDC=1 NV_ARCH=sm_90
 # GPU power/energy monitoring (NVML) is backend-agnostic: just add
-# ENERGY=1 exactly as for the offload/openacc targets, e.g.
-#   make cuda NVIDIA=1 FUSED=1 LDC=1 ENERGY=1 NV_ARCH=sm_80
+# ENERGY=1 exactly as for the offload target (INC1/LIB1 must point at
+# the CUDA toolkit's nvml.h and lib64/stubs; override them on the make
+# line if the vendor block's defaults do not match the machine), e.g.
+#   make cuda NVIDIA=1 FUSED=1 LDC=1 ENERGY=1 NV_ARCH=sm_90 \
+#        INC1=$$CUDA_HOME/include LIB1="$$CUDA_HOME/lib64/stubs -lnvidia-ml"
 # Results (energy in J, mean power in W) are written to RUN/bgk.perf.
-cuda: FOPT += $(OPENACC) -DGPU_NATIVE
-cuda: OPT  += $(OPENACC) -DGPU_NATIVE
+# `cuda`: explicit device memory (cudaMalloc/cudaMemcpy via gpu_mem_cuda.cu),
+# native CUDA kernels, no OpenMP offload anywhere - any Fortran compiler.
+cuda: FOPT += -DGPU_NATIVE -DCUDA -DGPU_EXPLICIT
+cuda: OPT  += -DGPU_NATIVE -DCUDA -DGPU_EXPLICIT
 cuda: VER := cuda
 cuda: FC := $(SFC)
 cuda: CC := $(SCC)
-cuda: $(MOD0) $(MOD1) $(OBJ) $(OBJ4) col_MC_cuda.o bcond_cuda.o
-	$(FC) $(OPT) $(MOD1) $(OBJ) $(OBJ4) col_MC_cuda.o bcond_cuda.o $(IMPL) $(FIX) $(LIB) -L$(LIB1) -L$(CUDA_PATH)/lib64 -lcudart -lstdc++ -o ../RUN/bgk3d.$(VER).x
+cuda: $(MOD0) $(MOD1) $(OBJ) $(OBJ4) col_MC_cuda.o bcond_cuda.o gpu_mem_cuda.o
+	$(FC) $(OPT) $(MOD1) $(OBJ) $(OBJ4) col_MC_cuda.o bcond_cuda.o gpu_mem_cuda.o $(IMPL) $(FIX) $(LIB) $(if $(LIB1),-L$(LIB1)) -L$(CUDA_PATH)/lib64 -lcudart -lstdc++ -o ../RUN/bgk3d.$(VER).x
+	@echo "-------------------------------------------------"
+	@echo "options: "$(CHECK1) $(CHECK2) $(CHECK3) $(CHECK4)" CUDA/"$(NV_ARCH)" explicit device memory"
+	@echo "further option: "$(FIX)
+	@echo $(FINE)
+	@echo "-------------------------------------------------"
+	rm make_info.F90
+	rm git_info.F90
+#
+# `cuda_omp`: hybrid - OpenMP `target data` residency + omp_get_mapped_ptr,
+# needs a Fortran compiler with OpenMP offload to NVIDIA.
+cuda_omp: FOPT += $(OFFLOAD) -DGPU_NATIVE -DCUDA
+cuda_omp: OPT  += $(OFFLOAD) -DGPU_NATIVE -DCUDA
+cuda_omp: VER := cuda_omp
+cuda_omp: FC := $(SFC)
+cuda_omp: CC := $(SCC)
+cuda_omp: $(MOD0) $(MOD1) $(OBJ) $(OBJ4) col_MC_cuda.o bcond_cuda.o
+	$(FC) $(OPT) $(MOD1) $(OBJ) $(OBJ4) col_MC_cuda.o bcond_cuda.o $(IMPL) $(FIX) $(LIB) $(if $(LIB1),-L$(LIB1)) -L$(CUDA_PATH)/lib64 -lcudart -lstdc++ -o ../RUN/bgk3d.$(VER).x
+	@echo "-------------------------------------------------"
+	@echo "options: "$(CHECK1) $(CHECK2) $(CHECK3) $(CHECK4)" CUDA/"$(NV_ARCH)
+	@echo "further option: "$(FIX)
+	@echo $(FINE)
+	@echo "-------------------------------------------------"
+	rm make_info.F90
+	rm git_info.F90
+#
+#----------------------------------------------
+# CUDA Fortran (nvfortran -cuda).  Same structure as hip/cuda, written
+# in Fortran: cuf_mod.F90 holds attributes(device) mirrors of the storage
+# arrays and attributes(global) kernels for the fused collision and the
+# boundaries; the host arrays stay as they are and are copied to/from the
+# mirrors at the same points where the OpenMP build maps/updates them.
+#   make cuf NVIDIA=1 FUSED=1 LDC=1 NV_ARCH=sm_90 [ENERGY=1] [PROFILING=1]
+CUF_CC = $(subst sm_,cc,$(NV_ARCH))
+cuf: FOPT += -cuda -gpu=$(CUF_CC) -DCUF
+cuf: OPT  += -cuda -gpu=$(CUF_CC) -DCUF
+cuf: VER := cuf
+cuf: FC := $(SFC)
+cuf: CC := $(SCC)
+cuf: $(MOD0) $(MOD1) $(OBJ) $(OBJ4)
+	$(FC) $(OPT) $(MOD1) $(OBJ) $(OBJ4) $(IMPL) $(FIX) $(LIB) $(if $(LIB1),-L$(LIB1)) -o ../RUN/bgk3d.$(VER).x
+	@echo "-------------------------------------------------"
+	@echo "options: "$(CHECK1) $(CHECK2) $(CHECK3) $(CHECK4)" CUDA-Fortran/"$(CUF_CC)
+	@echo "further option: "$(FIX)
+	@echo $(FINE)
+	@echo "-------------------------------------------------"
+	rm make_info.F90
+	rm git_info.F90
+#
+#----------------------------------------------
+# Earlier CUDA flavour (kept for the NVIDIA machines where it was used):
+# data residency + boundary kernels through OpenACC managed memory, the
+# fused collision as a native CUDA kernel reached via `host_data
+# use_device` (see col_MC.F90).  nvfortran only.
+#   make cuda_acc NVIDIA=1 FUSED=1 LDC=1 NV_ARCH=sm_80 [ENERGY=1]
+cuda_acc: FOPT += $(OPENACC) -DGPU_NATIVE -DCUDA
+cuda_acc: OPT  += $(OPENACC) -DGPU_NATIVE -DCUDA
+cuda_acc: VER := cuda_acc
+cuda_acc: FC := $(SFC)
+cuda_acc: CC := $(SCC)
+cuda_acc: $(MOD0) $(MOD1) $(OBJ) $(OBJ4) col_MC_cuda.o bcond_cuda.o
+	$(FC) $(OPT) $(MOD1) $(OBJ) $(OBJ4) col_MC_cuda.o bcond_cuda.o $(IMPL) $(FIX) $(LIB) $(if $(LIB1),-L$(LIB1)) -L$(CUDA_PATH)/lib64 -lcudart -lstdc++ -o ../RUN/bgk3d.$(VER).x
 	@echo "-------------------------------------------------"
 	@echo "options: "$(CHECK1) $(CHECK2) $(CHECK3) $(CHECK4)" CUDA/"$(NV_ARCH)
 	@echo "further option: "$(FIX)
@@ -585,14 +698,21 @@ col_MC_hip.o: col_MC_hip.cpp col_MC_gpu.hpp
 	$(HIPCC) -O3 --offload-arch=$(GFX_ARCH) $(PREC) $(FIX) -c col_MC_hip.cpp -o col_MC_hip.o
 
 col_MC_cuda.o: col_MC_cuda.cu col_MC_gpu.hpp
-	$(NVCC) -O3 -arch=$(NV_ARCH) $(PREC) $(FIX) -c col_MC_cuda.cu -o col_MC_cuda.o
+	$(NVCC) -O3 -arch=$(NV_ARCH) -Xcompiler -fPIC $(PREC) $(FIX) -c col_MC_cuda.cu -o col_MC_cuda.o
 
 # Native GPU boundary-condition back-ends (kernels shared via bcond_gpu.hpp).
 bcond_hip.o: bcond_hip.cpp bcond_gpu.hpp
 	$(HIPCC) -O3 --offload-arch=$(GFX_ARCH) $(PREC) $(FIX) -c bcond_hip.cpp -o bcond_hip.o
 
 bcond_cuda.o: bcond_cuda.cu bcond_gpu.hpp
-	$(NVCC) -O3 -arch=$(NV_ARCH) $(PREC) $(FIX) -c bcond_cuda.cu -o bcond_cuda.o
+	$(NVCC) -O3 -arch=$(NV_ARCH) -Xcompiler -fPIC $(PREC) $(FIX) -c bcond_cuda.cu -o bcond_cuda.o
+
+# Explicit device-memory wrappers (hipMalloc/cudaMalloc + memcpy, see gpu_mem.hpp).
+gpu_mem_hip.o: gpu_mem_hip.cpp gpu_mem.hpp
+	$(HIPCC) -O3 --offload-arch=$(GFX_ARCH) -c gpu_mem_hip.cpp -o gpu_mem_hip.o
+
+gpu_mem_cuda.o: gpu_mem_cuda.cu gpu_mem.hpp
+	$(NVCC) -O3 -arch=$(NV_ARCH) -Xcompiler -fPIC -c gpu_mem_cuda.cu -o gpu_mem_cuda.o
 
 %.o %.mod: $(INC) %.f90
 	$(FC) $(FOPT) $(PREC) $(PREPROC) $(IMPL) $(FIX) -c $<

@@ -36,6 +36,9 @@
 !
         use timing
         use storage
+#ifdef CUF
+        use cuf_mod
+#endif
 #ifdef GPU_NATIVE
         use iso_c_binding
         use bcond_gpu_mod
@@ -80,7 +83,9 @@
 !
         u_inflow=0.1
 !
-#ifdef GPU_NATIVE
+#if defined(CUF)
+        call cuf_bcond_inflow(u_inflow,cte1)
+#elif defined(GPU_NATIVE)
         call resolve_a_devptrs(pa)
         call bcond_inflow_gpu(pa,                                       &
              int(l,c_int),int(m,c_int),int(n,c_int),                    &
@@ -333,6 +338,9 @@
 #ifdef GPU_NATIVE
 ! flush the async native kernels so the CPU timer captures real GPU time
         call gpu_device_sync()
+#endif
+#ifdef CUF
+        call cuf_sync()
 #endif
         call time(tcountA1)
         call SYSTEM_CLOCK(countA1, count_rate, count_max)

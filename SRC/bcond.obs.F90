@@ -22,6 +22,9 @@
 !
         use timing
         use storage
+#ifdef CUF
+        use cuf_mod
+#endif
 #if defined(GPU_NATIVE) && defined(OBSTACLE)
         use iso_c_binding
         use bcond_gpu_mod
@@ -49,7 +52,9 @@
         call time(tcountO0)
 #endif
 !
-#if defined(GPU_NATIVE) && defined(OBSTACLE)
+#if defined(CUF) && defined(OBSTACLE)
+        call cuf_bcond_obs()
+#elif defined(GPU_NATIVE) && defined(OBSTACLE)
         call resolve_a_devptrs(pa)
         call resolve_obs_devptr(pobs)
         call bcond_obs_gpu(pa,pobs,                                     &
@@ -143,6 +148,9 @@
 #if defined(GPU_NATIVE) && defined(OBSTACLE)
 ! flush the async native kernels so the CPU timer captures real GPU time
         call gpu_device_sync()
+#endif
+#ifdef CUF
+        call cuf_sync()
 #endif
         call time(tcountO1)
         call SYSTEM_CLOCK(countO1, count_rate, count_max)
